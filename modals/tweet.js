@@ -9,7 +9,8 @@ const TweetSchema = mongoose.Schema({
   likedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   retweetedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
   image: { type: String, default: null },
-  timestamp: { type: Date, default: Date.now() },
+  timestamp: { type: Date, default: Date.now },
+  createdAt: { type: Date, default: Date.now, index: true },
   audio: { type: String, default: null },
 });
 

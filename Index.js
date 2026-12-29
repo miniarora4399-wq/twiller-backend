@@ -5,6 +5,7 @@ import mongoose from "mongoose";
 import dotenv from "dotenv";
 import User from "./modals/user.js";
 import Tweet from "./modals/tweet.js";
+import { createTweetNotifications } from "./utils/tweetNotifications.js";
 import multer from "multer";
 import nodemailer from "nodemailer";
 import ffmpeg from "fluent-ffmpeg";
@@ -72,6 +73,8 @@ app.use(cors({
   credentials:true,
 }));
 app.use(express.json());
+const tweetNotifications = createTweetNotifications(Tweet);
+app.get("/notifications/stream", tweetNotifications.stream);
 
 app.use((req, res, next) => {
   if(req.url.includes("language/send-otp")){
@@ -298,6 +301,7 @@ app.post("/post", async (req, res) => {
     });
 
     await tweet.save();
+    tweetNotifications.publish(tweet);
 
     authenticateUser.tweetsThisMonth = (authenticateUser.tweetsThisMonth || 0) + 1;
     
