@@ -238,10 +238,6 @@ export function createSubscriptionRouter(razorpay, publish) {
       "Free", { $ifNull: ["$SubscriptionPlan", "Free"] },
     ] };
     const count = { $cond: [{ $eq: ["$tweetMonth", month] }, { $ifNull: ["$tweetsThisMonth", 0] }, 0] };
-    const limit = { $switch: { branches: [
-      { case: { $eq: [effectivePlan, "Silver"] }, then: 5 },
-      { case: { $eq: [effectivePlan, "Bronze"] }, then: 3 },
-    ], default: 1 } };
     let reserved;
     try {
       if (!req.account.tweetMonth) {
@@ -253,13 +249,12 @@ export function createSubscriptionRouter(razorpay, publish) {
           $set: { tweetMonth: month, tweetsThisMonth: existing },
         });
       }
-      reserved = await User.findOneAndUpdate({ _id: req.account._id, $expr: {
-        $or: [{ $eq: [effectivePlan, "Gold"] }, { $lt: [count, limit] }],
-      } }, [
+      // Keep usage counts for display. Posting is available on every plan.
+      reserved = await User.findOneAndUpdate({ _id: req.account._id }, [
         { $set: { SubscriptionPlan: effectivePlan, tweetsThisMonth: { $add: [count, 1] }, tweetMonth: month } },
         { $set: { SubscriptionExpireDate: { $cond: [{ $eq: ["$SubscriptionPlan", "Free"] }, null, "$SubscriptionExpireDate"] } } },
       ], { new: true, updatePipeline: true });
-      if (!reserved) return res.status(403).json({ message: "Your plan tweet limit is reached. Please upgrade your plan." });
+      if (!reserved) return res.status(403).json({ message: "Account could not be verified." });
       const tweet = await Tweet.create({ author: reserved._id, content: typeof content === "string" ? content : "",
         audio: typeof audio === "string" ? audio : "", image: typeof image === "string" ? image : null });
       try { publish(tweet); } catch { /* Posting succeeded even if notification delivery fails. */ }
