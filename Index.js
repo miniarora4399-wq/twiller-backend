@@ -6,6 +6,7 @@ import dotenv from "dotenv";
 import User from "./modals/user.js";
 import Tweet from "./modals/tweet.js";
 import { createTweetNotifications } from "./utils/tweetNotifications.js";
+import { createSubscriptionRouter, requireUser } from "./services/subscriptions.js";
 import { passwordRecoveryRouter } from "./services/passwordRecovery.js";
 import multer from "multer";
 import nodemailer from "nodemailer";
@@ -76,6 +77,7 @@ app.use(cors({
 app.use(express.json());
 app.use("/forgot-password", passwordRecoveryRouter);
 const tweetNotifications = createTweetNotifications(Tweet);
+app.use(createSubscriptionRouter(razorpay, tweetNotifications.publish));
 app.get("/notifications/stream", tweetNotifications.stream);
 
 app.use((req, res, next) => {
@@ -211,7 +213,8 @@ app.post("/register", async (req, res) => {
       return res.status(200).send(existinguser);
     }
     console.log("Register body:", req.body);
-    const newUser = new User(req.body);
+    const { username, displayName, avatar, email } = req.body;
+    const newUser = new User({ username, displayName, avatar, email });
     await newUser.save();
     return res.status(201).send(newUser);
   } catch (error) {
@@ -245,12 +248,17 @@ app.get("/loggedinuser", async (req, res) => {
 });
 
  // update Profile
-app.patch("/userupdate/:email", async (req, res) => {
+app.patch("/userupdate/:email", requireUser, async (req, res) => {
    try {
     const { email } = req.params;
+     if (email.toLowerCase() !== req.account.email.toLowerCase()) {
+       return res.status(403).json({ message: "Account mismatch." });
+     }
+     const fields = ["username", "displayName", "avatar", "bio", "location", "website", "audio"];
+     const updates = Object.fromEntries(fields.filter(key => typeof req.body[key] === "string").map(key => [key, req.body[key]]));
      const updated = await User.findOneAndUpdate(
-       { email },
-       { $set: req.body },
+       { _id: req.account._id },
+       { $set: updates },
        { new: true, upsert: false }
      );
      return res.status(200).send(updated);
@@ -260,51 +268,6 @@ app.patch("/userupdate/:email", async (req, res) => {
 });
 // Tweet API
 
-// POST
-app.post("/post", async (req, res) => {
-  try {
-    console.log("POST ROUTE CALLED");
-    console.log("POST BODY:", req.body);
-    console.log("AUDIO RECEIVED BY BACKEND:", req.body.audio);
-
-    const { author,content,like,retweets,audio } = req.body;
-
-    if (!author){
-      return res.status(400).send({ error: "Author is required" });
-    }
-
-    if(!content?.trim() && !audio){
-      return res.status(400).send({
-        error: "Please enter content or upload audio"
-      });
-    }
-
-    const authenticateUser = await User.findById(author);
-
-    if(!authenticateUser){
-      return res.status(404).send({error: "User not found",});
-    }
-    const tweet = new Tweet({
-      author: authenticateUser._id,
-      content: content || "",
-      like: 0,
-      retweets: 0,
-      audio: audio || "",
-    });
-
-    await tweet.save();
-    tweetNotifications.publish(tweet);
-
-    authenticateUser.tweetsThisMonth = (authenticateUser.tweetsThisMonth || 0) + 1;
-    
-    await authenticateUser.save();
-    
-    console.log("POST SAVED MONGODB:", tweet);
-    return res.status(201).send(tweet);
-  } catch (error) {
-    return res.status(400).send({ error: error.message });
-  }
-});
 // get all tweet
 app.get("/post", async (req, res) => {
   try {
@@ -571,235 +534,6 @@ app.post("/audio-tweet", upload.single("audio"),async (req,res) =>{
     });
   }
     
-});
-
-// Razorpay Payment Integration
-app.post("/subscription/create-order", async (req, res) => {
-  try {
-
-     console.log("SUBSCRIPTION BODY:", req.body);
-     console.log("CREATE ORDER BODY:", req.body);
-     console.log("RAZORPAY KEY:", process.env.RAZORPAY_KEY_ID ? "Present" : "Missing");
-
-    if (!isPaymentTime()) {
-      return res.status(400).send({ error: "Payments can only be made between 10 AM and 11 AM IST" });
-    }
-
-    const {plan } = req.body;
-
-    if (!plan || !["Free", "Bronze", "Silver", "Gold"].includes(plan)) {
-      return res.status(400).send({ error: "Invalid subscription plan" });
-    }
-
-    console.log("PLAN RECEIVED:", plan);
-    console.log("AVAILABLE PLANS:", plans);
-    console.log("MATCHED PRICE:", plans[plan]);
-
-    const order = await razorpay.orders.create({
-      amount: plans[plan].price * 100, // Amount in paise
-      currency: "INR",
-      receipt: `receipt_order_${Date.now()}`,
-      notes: { plan },
-    });
-
-    return res.status(200).send({
-      orderId: order.id,
-      amount: order.amount,
-      currency: order.currency,
-      keyId: process.env.RAZORPAY_KEY_ID,
-    });
-  } catch (error) {
-    console.error("FULL RAZORPAY ERROR", error);
-    return res.status(500).send({ error: error.message });
-  }
-});
-
-// Razorpay Payment Verification
-app.post("/subscription/verify-payment", async (req, res) => {
-  console.log("VERIFY PAYMENT ROUTE HIT");
-  try {
-    const { 
-      razorpay_order_id, 
-      razorpay_payment_id, 
-      razorpay_signature } = req.body; 
- 
-      // Verify the payment signature
-    const generatedSignature = crypto
-      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest("hex");
-
-      if(!razorpay_signature ||
-        Buffer.byteLength(generatedSignature) !== Buffer.byteLength(razorpay_signature) ||
-        !crypto.timingSafeEqual(
-          Buffer.from(generatedSignature),
-          Buffer.from(razorpay_signature)))
-        {
-         return res.status(400).send({ error: "Invalid payment signature" });
-        }
-
-        // Verify the order and payment status with Razorpay API
-        const orderDetails = await razorpay.orders.fetch(razorpay_order_id);
-        const paymentDetails = await razorpay.payments.fetch(razorpay_payment_id);
-
-        if(orderDetails.status !== "paid" ||
-           paymentDetails.status !== "captured" || 
-            paymentDetails.order_id !== orderDetails.id){
-          return res.status(400).send({ error: "Payment not successful" });
-        }
-
-        const plan = orderDetails.notes.plan;
-
-        if(!["Free", "Bronze", "Silver", "Gold"].includes(plan) ||
-        paymentDetails.amount !== plans[plan].price * 100 ||
-        paymentDetails.currency !== "INR"){
-          return res.status(400).send({ error: "Payment details mismatch" });
-        }
-
-        console.log("PAYMENT VERIFIED SUCCESSFULLY");
-        console.log("BEFORE EMAIL SENDING");
-        
-
-
-        //IMPORTANT:
-        // req.user should be set by authentication middleware
-        // Never trust a user Id sent directly from the browser
-
-        console.log("REQ.USER:", req.user);
-        console.log("REQ.USER ID:", req.user?._id);
-
-        if(!req.user?._id)
-        {
-          return res.status(401).send({ message: "Please log in before purchasing a plan" });
-        }
-
-
-        const user = await User.findById(req.user._id);
-
-        console.log("USER ID:", req.user._id);
-        console.log("USER FOUND:", !!user);
-        console.log("USER EMAIL:", user?.email);
-
-
-        if(!user){
-          return res.status(404).send({ error: "User not found" });
-        }
-
-        console.log("BEFORE EMAIL SENDING");
-        console.log("USER EMAIL:", user?.email);
-
-        //Prevent the same payment from being processed multiple times
-        //Store processed payment IDs in a seperate payment collection
-        //with a unique index for production use.
-
-        const now = new Date();
-        const currentExpiryDate = user.SubscriptionExpireDate &&
-        new Date(user.SubscriptionExpireDate) > now
-        ? new Date(user.SubscriptionExpireDate)
-        : now;    
-
-        const expiryDate = new Date(currentExpiryDate);
-        expiryDate.setMonth(expiryDate.getMonth() + 1); 
-
-        user.SubscriptionPlan = plan;
-        user.SubscriptionExpireDate = expiryDate;
-        await user.save();
-
-        console.log("SUBSCRIPTION UPDATED");
-
-        //Email subscription confirmation & invoice details
-        
-        console.log("EMAIL ROUTE STARTED");
-        console.log("REGISTERED EMAIL:", user?.email);
-      try{
-        const info = await transporter.sendMail({
-          from: process.env.EMAIL_USER,
-          to: user.email,
-          subject: `${plan} Subscription Invoice - Twiller`,
-          text: `Hello,
-            Your Twiller subscription payment was successful.
-            Plan: ${plan}
-            Amount: ₹${plans[plan].price}
-            Monthly tweet limit: ${plans[plan].limit === Infinity ? "Unlimited" : plans[plan].limit}
-            Payment ID: ${razorpay_payment_id}
-            Order ID: ${razorpay_order_id}
-            Valid until: ${expiryDate.toISOString()}
-
-            Please keep this email as your payment receipt.`,
-          
-        });
-          console.log("AFTER EMAIL SENDING");
-          console.log("INVOICE EMAIL SENT:", info.messageId);
-
-    
-      }
-      catch(emailError){
-        console.error("EMAIL ERROR:", emailError);
-      }
-
-        return res.status(200).send({
-           success: true,
-           message: `${plan} plan activated successfully.`
-           ,
-           plan: plan,
-           tweetLimit: plans[plan].limit === Infinity ? "Unlimited" : plans[plan].limit,
-           expiresAt: expiryDate.toISOString(),
-          });
-
-  }catch (error) {
-    console.error("Payment verification error:", error);
-    return res.status(500).send({ error: "Payment verification failed" });
-  }
- 
- 
- });
-
-// User should come from authentication middleware
-
-app.post("/post", async (req, res) => {
-  try {
-    const authenticateUser = await User.findById(req.user._id);
-
-    if (!authenticateUser) {
-      return res.status(401).send({ error: "User not found" });
-    }
-
-    // Check subscription expiry
-    if (
-      authenticateUser.SubscriptionPlan !== "Free" &&
-      authenticateUser.SubscriptionExpireDate &&
-      new Date(authenticateUser.SubscriptionExpireDate) <= new Date()
-    ) {
-      authenticateUser.SubscriptionPlan = "Free";
-      authenticateUser.SubscriptionExpireDate = null;
-      authenticateUser.tweetsThisMonth = 0;
-    }
-
-    // Get the selected plan's tweet limit
-    const plan = plans[authenticateUser.SubscriptionPlan] || plans.Free;
-
-    // Block when the limit is reached
-    if (authenticateUser.tweetsThisMonth >= plan.limit) {
-      await authenticateUser.save();
-
-      return res.status(403).json({
-        message: `Your ${authenticateUser.SubscriptionPlan} plan tweet limit is reached. Please upgrade your plan.`,
-      });
-    }
-
-    // Existing tweet creation and save logic goes here.
-    // keep your current code that creates and saves a tweet.
-
-    return res.status(201).json({
-      message: "Tweet created successfully",
-      user: authenticateUser._id,
-    });
-  } catch (error) {
-    console.error("Post error:", error);
-    return res.status(500).json({
-      error: "Failed to create tweet",
-    });
-  }
 });
 
 // Multi Language Support
