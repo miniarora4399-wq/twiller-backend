@@ -54,7 +54,10 @@ function firebaseAuth() {
   let app = getApps().find(item => item.name === "twiller-subscriptions");
   if (!app) {
     const json = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-    app = initializeApp({ credential: json ? cert(JSON.parse(json)) : applicationDefault() }, "twiller-subscriptions");
+    app = initializeApp({
+      projectId: "twiller-efad3", // Match the Firebase project used by the web client.
+      credential: json ? cert(JSON.parse(json)) : applicationDefault(),
+    }, "twiller-subscriptions");
   }
   return getAuth(app);
 }
@@ -65,8 +68,14 @@ export async function requireUser(req, res, next) {
   let identity;
   try {
     identity = await firebaseAuth().verifyIdToken(token, true);
-  } catch {
-    return res.status(401).json({ message: "Your session could not be verified. Please sign in again." });
+  } catch (error) {
+    const code = typeof error?.code === "string" && /^[a-z0-9/-]{1,80}$/i.test(error.code) ? error.code : "unknown";
+    const invalidSession = ["auth/id-token-expired", "auth/id-token-revoked", "auth/invalid-id-token", "auth/argument-error", "auth/user-not-found", "auth/user-disabled"].includes(code);
+    // Never log tokens, credentials or raw SDK error messages.
+    console.warn("Firebase session verification failed", { code });
+    return res.status(invalidSession ? 401 : 503).json({ message: invalidSession
+      ? "Your session could not be verified. Please sign in again."
+      : "Session verification is temporarily unavailable. Please try again later." });
   }
   if (!identity.email || !identity.email_verified) {
     return res.status(403).json({ message: "Please verify your email address first." });
