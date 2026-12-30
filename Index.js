@@ -6,6 +6,7 @@ import dotenv from "dotenv";
 import User from "./modals/user.js";
 import Tweet from "./modals/tweet.js";
 import { createTweetNotifications } from "./utils/tweetNotifications.js";
+import { passwordRecoveryRouter } from "./services/passwordRecovery.js";
 import multer from "multer";
 import nodemailer from "nodemailer";
 import ffmpeg from "fluent-ffmpeg";
@@ -73,6 +74,7 @@ app.use(cors({
   credentials:true,
 }));
 app.use(express.json());
+app.use("/forgot-password", passwordRecoveryRouter);
 const tweetNotifications = createTweetNotifications(Tweet);
 app.get("/notifications/stream", tweetNotifications.stream);
 
@@ -124,16 +126,6 @@ const supportedLanguages = [
 
 function generateOTP(){
   return crypto.randomInt(100000,1000000).toString();
-}
-
-//Generate Password
-function generateRandomPassword(length = 8) {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-  let password = "";
-  for (let i = 0; i < length; i++) {
-    password += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return password;
 }
 
 //Payment time:10 AM to 11 AM IST
@@ -424,8 +416,8 @@ app.post("/retweet/:tweetid", async (req, res) => {
     
 
     const brevoResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
-  method: "POST",
-  headers: {
+    method: "POST",
+    headers: {
     accept: "application/json",
     "api-key": process.env.BREVO_API_KEY,
     "content-type": "application/json",
@@ -580,96 +572,6 @@ app.post("/audio-tweet", upload.single("audio"),async (req,res) =>{
   }
     
 });
-
-//Forgot Password
-app.post("/forgot-password", async (req, res) => {
-  try { 
-    const { email,phone } = req.body;
-
-    if(!email && !phone){
-      return res.status(400).json({
-        message :"Please enter your email or phone number",
-      });
-    }
-   
-    const user = email ? await User.findOne({email: email.trim().toLowerCase()}):await User.findOne({phone: phone.trim()});
-    
-    if (!user) {
-      return res.status(404).send({ error: "User not found" });
-    }
-    const now = new Date();
-
-    console.log("Last reset date:", user.lastPasswordResetDate);
-    console.log("Current date:", new Date());
-    console.log("User email:", user.email);
-
-    
-    if (user.lastPasswordResetDate)
-       {
-         const lastReset = new Date(user.lastPasswordResetDate);
-         const now  = new Date();
-
-         if(lastReset.getFullYear() === now.getFullYear() &&
-            lastReset.getMonth() === now.getMonth() &&
-            lastReset.getDate() === now.getDate())
-            {
-              return res.status(429).send
-              ({ error: "You can use this option only one time per day." });
-               }   
-        }
-
-    const newPassword = generateRandomPassword();
-    user.password = newPassword;
-    user.lastPasswordResetDate = now;
-    await user.save();
-    
-    if (user.email) {
-      try {
-        const brevoResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
-          method: "POST",
-          headers: {
-            accept: "application/json",
-            "api-key": process.env.BREVO_API_KEY,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({
-            sender: {
-              name: "Twiller",
-              email: process.env.BREVO_SENDER_EMAIL,
-            },
-            to: [{ email: user.email }],
-            subject: "Twiller Password Reset",
-            textContent: `Your new Twiller password is ${newPassword}`,
-          }),
-        });
-
-        if (!brevoResponse.ok) {
-          const errorText = await brevoResponse.text();
-          throw new Error(`Brevo email failed: ${brevoResponse.status} ${errorText}`);
-        }
-
-        return res.status(200).json({
-          message: "New password sent to your registered email.",
-        });
-      } catch (emailError) {
-        console.error("Password reset email error:", emailError);
-        return res.status(500).json({
-          message: "Password was changed, but email delivery failed. Contact support.",
-        });
-      }
-    }
-
-    return res.status(400).json({
-      message: "No registered email found. SMS delivery must be configured for phone password reset",
-    });
-  } catch (error) {
-    console.error("Forgot password error:", error);
-    return res.status(500).json({
-      message: "Password reset failed.",
-    });
-  }
-});
-
 
 // Razorpay Payment Integration
 app.post("/subscription/create-order", async (req, res) => {
