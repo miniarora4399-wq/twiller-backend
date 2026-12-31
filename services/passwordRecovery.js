@@ -48,6 +48,7 @@ function configuration() {
   let app = getApps().find(item => item.name === "twiller-password-recovery");
   if (!app) {
     app = initializeApp({
+      projectId: "twiller-efad3",
       credential: credentials ? cert(JSON.parse(credentials)) : applicationDefault(),
     }, "twiller-password-recovery");
   }
@@ -89,7 +90,7 @@ passwordRecoveryRouter.post("/", async (req, res) => {
     }
     if (!account || account.disabled || !account.email ||
       !account.providerData.some(provider => provider.providerId === "password") ||
-      !await User.exists({ email: account.email.toLowerCase() })) {
+      !await User.exists({ email: { $regex: `^${account.email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" } })) {
       return res.json({ challenge, message: "If the account is eligible, a verification code will be sent." });
     }
     const now = new Date();
@@ -115,13 +116,18 @@ passwordRecoveryRouter.post("/", async (req, res) => {
           }),
           signal: AbortSignal.timeout(10000),
         });
-      if (!response.ok) throw new Error("Email delivery failed");
+      if (!response.ok) {
+        console.warn("Password recovery email rejected", { status: response.status });
+        throw new Error("Email delivery failed");
+      }
     } catch {
       await Recovery.deleteOne({ _id: account.uid, challengeHash });
       return safeFailure(res, 503);
     }
     return res.json({ challenge, message: "If the account is eligible, a verification code will be sent." });
-  } catch {
+  } catch (error) {
+    const code = typeof error?.code === "string" && /^[a-z0-9/-]{1,80}$/i.test(error.code) ? error.code : "unknown";
+    console.warn("Password recovery request failed", { code });
     return safeFailure(res, 503);
   }
 });
