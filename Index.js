@@ -8,6 +8,7 @@ import Tweet from "./modals/tweet.js";
 import { createTweetNotifications } from "./utils/tweetNotifications.js";
 import { createSubscriptionRouter, requireUser } from "./services/subscriptions.js";
 import { passwordRecoveryRouter } from "./services/passwordRecovery.js";
+import { createTweetTranslationRouter } from "./services/tweetTranslation.js";
 import multer from "multer";
 import nodemailer from "nodemailer";
 import ffmpeg from "fluent-ffmpeg";
@@ -78,6 +79,7 @@ app.use(express.json());
 app.use("/forgot-password", passwordRecoveryRouter);
 const tweetNotifications = createTweetNotifications(Tweet);
 app.use(createSubscriptionRouter(razorpay, tweetNotifications.publish));
+app.use(createTweetTranslationRouter());
 app.get("/notifications/stream", tweetNotifications.stream);
 
 app.use((req, res, next) => {
