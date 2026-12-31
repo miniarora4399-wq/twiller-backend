@@ -1,7 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import { claimDailyRecovery, passwordRecoveryRouter } from "../services/passwordRecovery.js";
+import { canRecoverWithEmail, claimDailyRecovery, passwordRecoveryRouter } from "../services/passwordRecovery.js";
+
+test("email recovery accepts password accounts and verified Google accounts", () => {
+  const google = { email: "user@example.com", providerData: [{ providerId: "google.com" }] };
+  assert.equal(canRecoverWithEmail({ ...google, emailVerified: true }), true);
+  assert.equal(canRecoverWithEmail({ ...google, emailVerified: false }), false);
+  assert.equal(canRecoverWithEmail({ ...google, emailVerified: true, disabled: true }), false);
+  assert.equal(canRecoverWithEmail({ email: google.email, providerData: [{ providerId: "password" }] }), true);
+  assert.equal(canRecoverWithEmail(null), false);
+});
 
 test("daily claim uses a conditional upsert and handles duplicate account keys", async () => {
   const calls = [];

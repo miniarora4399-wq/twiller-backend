@@ -11,6 +11,11 @@ const randomToken = () => crypto.randomBytes(32).toString("base64url");
 const digest = (secret, value) => crypto.createHmac("sha256", secret).update(value).digest("hex");
 const dayKey = (date) => date.toISOString().slice(0, 10);
 
+export function canRecoverWithEmail(account) {
+  return Boolean(account && !account.disabled && account.email && account.providerData?.some(provider =>
+    provider.providerId === "password" || (provider.providerId === "google.com" && account.emailVerified)));
+}
+
 export async function claimDailyRecovery(store, uid, fields) {
   try {
     await store.findOneAndUpdate({ _id: uid, day: { $ne: fields.day } }, {
@@ -88,8 +93,7 @@ passwordRecoveryRouter.post("/", async (req, res) => {
     } catch (error) {
       if (error.code !== "auth/user-not-found") throw error;
     }
-    if (!account || account.disabled || !account.email ||
-      !account.providerData.some(provider => provider.providerId === "password") ||
+    if (!canRecoverWithEmail(account) ||
       !await User.exists({ email: { $regex: `^${account.email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, $options: "i" } })) {
       return res.json({ challenge, message: "If the account is eligible, a verification code will be sent." });
     }
