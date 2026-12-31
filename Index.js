@@ -623,7 +623,7 @@ if (!brevoResponse.ok) {
 }
 
      
-      console.log("EMAIL SENT:", info.messageId);
+      console.log("Language OTP accepted by Brevo");
       console.log("Language OTP sent to registered email");
 
       return res.status(200).json({
