@@ -18,12 +18,9 @@ import crypto from "crypto";
 import twilio  from "twilio";
 import { error, info } from "console";
 import { UAParser } from "ua-parser-js";
-import loginhistory from "./modals/loginhistory.js";
-import { getLoginDetails } from "./utils/loginDetails.js";
-import { isMobileLoginAllowed } from "./utils/loginTime.js";
+import { createLoginSecurityRouter } from "./services/loginSecurity.js";
 import user from "./modals/user.js";
 
-const loginOTPs = new Map();
 
 const razorpay = new Razorpay({
   key_id: process.env.RAZORPAY_KEY_ID,
@@ -66,6 +63,8 @@ console.log("EMAIL_PASSWORD loaded:", !!process.env.EMAIL_PASSWORD);
 console.log("BACKEND STARTED");
 
 const app = express();
+// Render's nearest reverse proxy supplies the forwarded client address.
+app.set("trust proxy", 1);
 app.use(cors({
   origin:[
     "http://localhost:3000",
@@ -75,6 +74,7 @@ app.use(cors({
   credentials:true,
 }));
 app.use(express.json());
+app.use(createLoginSecurityRouter());
 app.use("/forgot-password", passwordRecoveryRouter);
 const tweetNotifications = createTweetNotifications(Tweet);
 app.use(createSubscriptionRouter(razorpay, tweetNotifications.publish));
@@ -150,34 +150,6 @@ function isPaymentTime() {
   return currentMinutes >= 10 * 60 && currentMinutes < 11 * 60;
 
 }
-
-
-// Login History Saving Function
-
-async function saveLoginHistory(req, userId){
-  const details = getLoginDetails(req);
-
-  console.log("FINAL LOGIN DETAILS:", details);
-
-  if(details.device === "Mobile" && !isMobileLoginAllowed())
-  {
-    return res.status(403).json({
-      error: "Mobile login is allowed only between 10:00 PM and 1:00 PM IST ."
-    });
-  }
-   
-  const history = await loginhistory.create({
-    user : userId,
-    browser : details.browser,
-    operatingSystem: details.operatingSystem,
-    device : details.device || "Unknown",
-    ipAddress : details.ipAddress || "Unknown",
-    loginAt : new Date(),
-  });
-
-  return history;
-}
-
 
 
 app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
@@ -712,178 +684,4 @@ app.post("/language/verify-otp", async (req,res) => {
     });
   }
 });
-
-// Login History API
-
-app.get("/login-history/:userId", async(req,res) =>{
-  try{
-    const {userId} = req.params;
-
-    const history = await loginhistory.find({user: userId})
-    .sort({loginAt : -1})
-    .limit(50)
-    .lean();
-
-    return res.status(200).json(history);
-  }catch(error){
-    console.error("LOGIN HISTORY ERROR:", error);
-    return res.status(500).json({
-      error : "Unable to load login history",
-    });
-  }
-})
-
-//OTP for login history
-
-app.post("/send-login-history-otp", async (req,res) =>{
-
-  
-  try{
-    const {email} = req.body;
-
-    if(!email){
-      return res.status(400).json({
-        error: "Email is required",
-      });
-    }
-
-    const otp = crypto.randomInt(100000,1000000).toString();
-
-    loginOTPs.set(email,{
-      otp,
-      expiresAt: Date.now() + 5 * 60 * 1000,
-    });
-
-    const brevoResponse = await fetch("https://api.brevo.com/v3/smtp/email", {
-  method: "POST",
-  headers: {
-    "accept": "application/json",
-    "api-key": process.env.BREVO_API_KEY,
-    "content-type": "application/json",
-  },
-  body: JSON.stringify({
-    sender: {
-      name: "Twiller",
-      email: process.env.BREVO_SENDER_EMAIL,
-    },
-    to: [{ email }],
-    subject: "Twiller Google Login History OTP",
-    textContent: `Your OTP for accessing login history is ${otp}. It expires in 5 minutes.`,
-  }),
-});
-
-if (!brevoResponse.ok) {
-  const errorText = await brevoResponse.text();
-  throw new Error(`Brevo email failed: ${brevoResponse.status} ${errorText}`);
-}
-
-    return res.status(200).json({
-      success: true,
-      otpRequired: true,
-      message: "OTP sent to your registered email.",
-    });
-  }catch(error){
-    console.error("SEND LOGIN HISTORY OTP ERROR:", error);
-    console.error("ERROR CODE:", error.code);
-    console.error("ERROR RESPONSE:", error.response);
-    return res.status(500).json({ 
-      success: false,
-      error: error.message ||"Unable to send OTP",
-    });
-  }
-});
-
-// OTP verification for login history
-
-app.post("/verify-login-history-otp", async (req,res) =>{
-  try{
-    const {email, otp} = req.body;
-
-    if(!email || !otp){
-      return res.status(400).json({
-        error: "Email and OTP are required",
-      });
-    }
-
-    const key = email.trim().toLowerCase();
-       loginOTPs.set(key, {
-       otp: String(otp),
-       expiresAt: Date.now() + 5 * 60 * 1000,
-      });
-    
-    const saved = loginOTPs.get(key);
-
-    console.log("VERIFY EMAIL:", key);
-    console.log("SAVED OTP DATA:", saved);
-
-    if(!saved){
-      return res.status(400).json({
-        error: "Invalid or expired OTP",
-      });
-    }
-
-    if(Date.now() > saved.expiresAt){
-      loginOTPs.delete(key);
-      return res.status(400).json({
-        error: "OTP expired. Request a new OTP.",
-      });
-    }
-
-    console.log("ENTERED OTP:", String(otp).trim());
-    console.log("STORED OTP:", String(saved.otp).trim());
-
-    if(String(otp).trim() !== String(saved.otp).trim()){
-      return res.status(400).json({
-        error: "Invalid OTP",
-      });
-    }
-
-    loginOTPs.delete(key);
-    return res.json({
-      success: true,
-      message: "OTP verified successfully",
-    });
-  }catch(error){
-    console.error("VERIFY LOGIN HISTORY OTP ERROR:", error);
-    console.error("VERIFY OTP ACTUAL ERROR:", error);
-    console.error("ERROR MESSAGE:", error.message);
-    console.error("ERROR STACK:", error.stack);
-
-    return res.status(500).json({
-      error: "Unable to verify OTP",
-    });
-  }
-});
-
-// Save login history API
-
-app.post("/save-login-history",async (req,res) =>{
-  try{
-
-    console.log("SAVE LOGIN HISTORY BODY:",req.body);
-    
-    const {userId} = req.body;
-    
-    if(!userId){
-      return res.status(400).json({error: "User Id required"});
-    }
-
-    console.log("LOGIN HISTORY REQUEST:",req.body);
-
-    const history = await saveLoginHistory(req,userId);
-
-    console.log("SAVED TO MONGODB:",history);
-
-    return res.status(201).json({
-      message: "Login history saved",
-      history,
-    });
-  }catch(error){
-    console.error("SAVE LOGIN HISTORY ERROR:", error);
-    return res.status(500).json({
-      error: "Unable to save login history",
-    });
-  }
-
-})
 
