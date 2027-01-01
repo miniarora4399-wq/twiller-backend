@@ -4,7 +4,7 @@ const UserSchema = mongoose.Schema({
   displayName: { type: String, required: true },
   avatar: { type: String, required: true },
   email: { type: String, required: true, unique: true },
-  firebaseUid: { type: String, unique: true, sparse: true },
+  firebaseUid: { type: String, unique: true, sparse: true, select: false },
   phone: {type: String, required:false},
   bio: { type: String, default: "" },
   location: { type: String, default: "" },
@@ -17,14 +17,14 @@ const UserSchema = mongoose.Schema({
   tweetMonth: { type: String, default: null },
   processedPayments: { type: [String], default: [] },
   SubscriptionExpireDate: { type: Date, default: null },
-  loginHistory : [
+  loginHistory : { type: [
     {
       browser :{type: String,default:"Unknown"},
       os : {type: String, default:"Unknown"},
       device : {type: String, default:"Unknown"},
       ipAddress : {type : String, default:"Unknown"},
       loginAt : {type: Date, default: Date.now},
-    }]
+    }], select: false }
 });
 
 export default mongoose.model("User", UserSchema);

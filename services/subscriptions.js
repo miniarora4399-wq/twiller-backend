@@ -5,6 +5,7 @@ import { applicationDefault, cert, getApps, initializeApp } from "firebase-admin
 import { getAuth } from "firebase-admin/auth";
 import User from "../modals/user.js";
 import Tweet from "../modals/tweet.js";
+import { findLoginSession } from "../utils/loginSession.js";
 
 export const plans = Object.freeze({
   Free: { price: 0, limit: 1 },
@@ -50,7 +51,7 @@ const orderSchema = new mongoose.Schema({
 }, { versionKey: false });
 const Order = mongoose.models.SubscriptionOrder || mongoose.model("SubscriptionOrder", orderSchema);
 
-function firebaseAuth() {
+export function firebaseAuth() {
   let app = getApps().find(item => item.name === "twiller-subscriptions");
   if (!app) {
     const json = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
@@ -77,13 +78,14 @@ export async function requireUser(req, res, next) {
       ? "Your session could not be verified. Please sign in again."
       : "Session verification is temporarily unavailable. Please try again later." });
   }
-  if (!identity.email || !identity.email_verified) {
-    return res.status(403).json({ message: "Please verify your email address first." });
-  }
+  if (!identity.email) return res.status(403).json({ message: "Email required." });
   try {
+    const session = await findLoginSession(req, identity.uid);
+    if (!session) return res.status(401).json({ message: "Please sign in again." });
     const email = identity.email.toLowerCase();
     const escaped = email.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&");
     const user = await User.findOneAndUpdate({
+      _id: session.user,
       email: { $regex: `^${escaped}$`, $options: "i" },
       $or: [{ firebaseUid: identity.uid }, { firebaseUid: { $exists: false } }, { firebaseUid: null }],
     }, { $set: { firebaseUid: identity.uid } }, { new: true });
